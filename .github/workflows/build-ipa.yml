@@ -1,0 +1,46 @@
+name: Build PandaTv iOS IPA
+on:
+  push:
+    branches: [pandatv-build]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clone upstream PandaTv and apply modifications
+        run: |
+          git clone --depth 1 https://github.com/7788dev/PandaTv.git app
+          cp -R overlay/. app/
+          cat icon/part-*.b64 | base64 -D -o app/ios/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          cp app/ios/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png app/resources/app-icon.png
+          grep -q "界面颜色" app/src/renderer/pages.tsx && echo "overlay OK"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build mobile frontend
+        working-directory: app
+        run: |
+          npm ci
+          npm run build:mobile
+          npm run sync:mobile:ios
+      - name: Install XcodeGen and generate project
+        working-directory: app
+        run: |
+          bash scripts/install-xcodegen.sh
+          xcodegen generate --spec ios/project.yml
+          ls ios/Panda.xcodeproj
+      - name: Package unsigned IPA
+        working-directory: app
+        run: |
+          bash ios/ci/package.sh "$GITHUB_WORKSPACE/out"
+          ls -lh "$GITHUB_WORKSPACE/out"
+      - name: Publish release with IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "ipa-${{ github.run_number }}" out/*.ipa out/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "PandaTv 换色版 IPA #${{ github.run_number }}" \
+            --notes "Unsigned iOS IPA built from 7788dev/PandaTv with theme-color settings and custom icon."
